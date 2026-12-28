@@ -1,83 +1,209 @@
 # Running Dashboard: Spec (v1)
 
-A Streamlit web page that reads my Garmin CSV export and shows how much I'm
-running and whether I'm getting fitter.
+A Streamlit web page that reads my Garmin CSV export and answers two questions:
+how much am I running, and am I getting fitter?
 
 **Done when:** I can run one command, see the four sections below in my browser,
 and someone else could do the same by following the README.
 
-## Data
+## Files
 
-- Input: `running_activities.csv` (Garmin Connect export)
-- Keep: `Running`, `Trail Running`, `Treadmill Running`
-- Columns: Date, Activity Type, Distance, Time, Avg HR, Avg Pace, Avg GAP, Total Ascent
-- `--` means missing
-- Never save over the CSV. All cleaning happens in code.
+- `analyze.py`: loads the data and does the math. Doesn't display anything.
+- `app.py`: the web page. Gets results from `analyze.py` and shows them.
+- `running_activities.csv`: the Garmin export. Code never saves over it.
 
-## What it shows
+---
 
-| # | Section | Runs included | How it's calculated |
-|---|---|---|---|
-| 1 | Weekly miles and climbing | All | Sum per week |
-| 2 | Beats per mile (lower is better) | `Running` only | Avg GAP x Avg HR per run; by month, weighted by distance |
-| 3 | Easy vs. hard miles | All | Miles by Avg HR: under 150, 150 to 159, 160 and up |
-| 4 | Longest run each week | All | Max distance per week |
+## Step 1: Load and clean (`analyze.py`)
 
-The heart rate cutoffs in section 3 are a starting guess. Adjust them later.
+**Goal:** one clean table called `runs` that everything else uses.
 
-## Steps
+**What it should do**
+- Load the CSV so numbers with commas are numbers, dates are real dates, and
+  `--` counts as missing.
+- Keep only running. Hikes and anything else get dropped, even if a future
+  export includes them.
+- Shorten the activity names to Flat, Trail and Treadmill.
+- Keep only: Date, Activity Type, Distance, Time, Avg HR, Avg Pace, Avg GAP,
+  Total Ascent.
+- Turn Time, Avg Pace and Avg GAP into decimal minutes (7:30 becomes 7.5).
 
-### 1. Load and clean (`analyze.py`)
-- [ ] Load the CSV with dates, commas and `--` handled
-- [ ] Filter to the three run types
-- [ ] Keep only the columns above
-- [ ] Convert Time, Avg Pace and Avg GAP to minutes
+**Good to know**
+- Treadmill runs have no GAP or climbing. Those should stay missing, not
+  become 0.
+- Drop the non-running activities before converting pace. Some of them store
+  pace in a different format and will crash the conversion.
 
-Look up: `parse_dates`, `na_values`, `isin`
+**Look up**
+- `isin`: checks whether each value in a column is in a list you give it. Good
+  for keeping several activity types at once.
+- `parse_dates`: an option in `read_csv` that turns a text column into dates.
+- `na_values`: an option in `read_csv` for what should count as missing.
 
-### 2. Weekly miles
-- [ ] Total distance and climbing per week
+**Check:** 103 runs (74 Flat, 25 Trail, 4 Treadmill), 762.75 total miles.
+Every column except Activity Type is a number or date type.
 
-Look up: `resample` and its `on` parameter
+---
 
-### 3. Beats per mile
-- [ ] Add the column, then get one weighted number per month
+## Step 2: Weekly miles and climbing
 
-Look up: `.dt.to_period`. Same idea as total time / total distance.
+**Goal:** see how much I'm training and whether it's steady, building or
+dropping off.
 
-### 4. First page (`app.py`)
-- [ ] Show the weekly miles and beats per mile charts in the browser
+**What it should do**
+- Give one row per week with total miles and total feet of climbing.
+- Count all three run types, since they're all training.
+- Run Monday to Sunday.
+- Show weeks with no runs as 0 instead of skipping them. A gap in training
+  should look like a gap.
 
-Look up: `st.title`, `st.bar_chart`, `st.line_chart`, `streamlit run`
+**Good to know**
+- The first and most recent weeks are usually partial, so they can look low.
 
-### 5. Finish the sections
-- [ ] Easy vs. hard miles
-- [ ] Longest run each week
+**Look up**
+- `resample`: like `groupby`, but the groups are stretches of time (days, weeks,
+  months). It needs a real date column, and `on` tells it which one. Like
+  `groupby`, it gives nothing useful until you say what to calculate.
+- "pandas resample frequency": the short codes for week, month and so on. Check
+  which day the weekly one ends on and which date it uses as the label.
 
-Look up: `pd.cut`
+**Check:** the week ending May 24 has 43.02 miles and 4,501 ft. The week ending
+June 7 shows 0. All the weeks add up to 762.75 miles and 63,750 ft.
 
-### 6. Clean up
-- [ ] Put the loading and calculations in functions that `app.py` imports
-- [ ] A few tests, starting with `format_pace`
-- [ ] README with a screenshot and how to run it
+---
 
-Look up: `pytest`
+## Step 3: Beats per mile
 
-Commit after every step.
+**Goal:** see whether I'm getting more efficient. It's how many heartbeats a
+mile costs me, so **lower is better**.
 
-## Numbers to check against
+**What it should do**
+- Give each run a value: Avg GAP x Avg HR.
+- Use Flat runs only. Rough trails make it look worse at the same fitness, and
+  treadmill runs have no GAP.
+- Combine runs into one number per month, where longer runs count more.
+- Keep the number of runs in each month next to it.
 
-From the CSV as of Dec 27, 2026:
+**Good to know**
+- A plain average would count a 2 mile run as much as a 10 mile one. It's the
+  same problem as simple vs. real average pace, with the same kind of fix.
+- Months with only 1 or 2 runs (Feb, Aug, Nov, Dec) aren't reliable. That's why
+  the run count matters.
+- Heat, poor sleep and hard workouts all raise it, so look at the trend instead
+  of any one run.
 
-- 103 runs: 74 Running, 25 Trail Running, 4 Treadmill Running
-- 762.75 total miles, 63,750 ft of climbing
-- Week ending May 24: 43.02 miles
-- Beats per mile: 1,155 in May, 1,210 in July, 1,197 in October
-- Longest run: 18.05 miles on July 29
+**Look up**
+- `.dt.to_period`: turns a full date into just its month, so all of May's runs
+  share one value you can group by.
+- "weighted average": the math idea, if the longer-runs-count-more part isn't
+  clear.
+
+**Check:** 1,155 in May (14 runs), 1,210 in July (10 runs), 1,197 in October
+(6 runs).
+
+---
+
+## Step 4: First version of the page (`app.py`)
+
+**Goal:** see something real in the browser early, before all the math is done.
+
+**What it should do**
+- Show a title and a one-line description.
+- Show weekly miles as a bar chart, since each week is a separate total.
+- Show beats per mile as a line chart, since it's a trend. Say on the page that
+  lower is better.
+
+**Good to know**
+- `app.py` needs the results from `analyze.py`, so this is when the code in
+  `analyze.py` should move into functions, like one that loads the runs and one
+  per calculation. Check prints get removed or they'll run every time.
+- You start a Streamlit page with its own terminal command, not the play button.
+
+**Look up**
+- "streamlit get started": how to install it and run a page.
+- `st.title` and `st.write`: put text on the page.
+- `st.bar_chart` and `st.line_chart`: take a table and draw it. See what they
+  use for the x-axis by default.
+- "python import function from another file": how `app.py` uses `analyze.py`.
+
+**Check:** the numbers in the charts match steps 2 and 3.
+
+---
+
+## Step 5: The last two sections
+
+### Easy vs. hard miles
+
+**Goal:** see whether I run too many miles at a medium-hard effort.
+
+**What it should do**
+- Sort every run into a group by Avg HR: easy (under 150), moderate (150 to
+  159), hard (160 and up).
+- Show total miles in each group, and what percent of all miles that is.
+
+**Good to know**
+- The cutoffs are a starting guess, so keep them somewhere easy to change.
+- A run with hard intervals and easy jogging can average out to moderate. This
+  is a rough picture.
+
+**Look up**
+- `pd.cut`: sorts numbers into ranges and can label them. Check which group a
+  value exactly on the edge goes into, like 150.
+
+**Check:** easy 59.39 miles (8%), moderate 146.64 (19%), hard 556.72 (73%).
+
+### Longest run each week
+
+**Goal:** see whether my long runs are building up.
+
+**What it should do**
+- Give the distance of the single longest run in each week, any run type.
+
+**Good to know**
+- Almost the same as step 2, with a different calculation at the end.
+- Weeks with no runs come out as missing here instead of 0. Decide how the
+  chart should show them.
+
+**Check:** 10.04 miles for the week ending May 24, 18.05 for the week ending
+August 2.
+
+---
+
+## Step 6: Clean up and share
+
+**Goal:** someone who finds the repo can understand it and run it.
+
+**What it should do**
+- Each function has a short docstring saying what it gives back.
+- `requirements.txt` lists the packages someone needs to install.
+- A few tests check that functions give the right answer, starting with
+  `format_pace`.
+- The README says what the project is, shows a screenshot, explains beats per
+  mile in a sentence or two, and gives the steps to run it.
+
+**Look up**
+- "python requirements.txt": what goes in it and how people install from it.
+- `pytest`: runs your tests. Each test calls a function and says what the
+  answer should be, like JUnit in Java.
+
+---
+
+## Progress
+
+- [ ] 1. Load and clean
+- [ ] 2. Weekly miles and climbing
+- [ ] 3. Beats per mile
+- [ ] 4. First version of the page
+- [ ] 5. Easy vs. hard miles, longest run each week
+- [ ] 6. Clean up and share
+
+Commit after every step. Check numbers are from the CSV as of Dec 27, 2026, so
+they'll change once new runs are added.
 
 ## Later (not v1)
 
+- Upload button for a new Garmin export
 - My own VO2 max estimate next to Garmin's
 - Filters for date range and run type
-- Automatic updates from Strava
 - Goals, streaks, PRs and mileage jump warnings
+- Automatic updates (Strava's API needs a paid subscription, so compare options)
