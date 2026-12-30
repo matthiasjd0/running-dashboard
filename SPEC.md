@@ -27,10 +27,13 @@ and someone else could do the same by following the README.
 - Keep only: Date, Activity Type, Distance, Time, Avg HR, Avg Pace, Avg GAP,
   Total Ascent.
 - Turn Time, Avg Pace and Avg GAP into decimal minutes (7:30 becomes 7.5).
+- Fill in the missing treadmill values: GAP becomes Avg Pace and Total Ascent
+  becomes 0, since my treadmill is always flat.
 
 **Good to know**
-- Treadmill runs have no GAP or climbing. Those should stay missing, not
-  become 0.
+- Only treadmill runs have missing values, so filling them doesn't touch
+  anything else.
+- Avg GAP isn't used in v1, but keep it to compare with the fitness score later.
 - Drop the non-running activities before converting pace. Some of them store
   pace in a different format and will crash the conversion.
 
@@ -39,9 +42,11 @@ and someone else could do the same by following the README.
   for keeping several activity types at once.
 - `parse_dates`: an option in `read_csv` that turns a text column into dates.
 - `na_values`: an option in `read_csv` for what should count as missing.
+- `fillna`: replaces missing values. It can take one value or another column.
 
 **Check:** 103 runs (74 Flat, 25 Trail, 4 Treadmill), 762.75 total miles.
-Every column except Activity Type is a number or date type.
+Every column except Activity Type is a number or date type, and nothing is
+missing.
 
 ---
 
@@ -53,7 +58,7 @@ dropping off.
 **What it should do**
 - Give one row per week with total miles and total feet of climbing.
 - Count all three run types, since they're all training.
-- Run Monday to Sunday.
+- Run Monday to Sunday, with each week named by its Monday.
 - Show weeks with no runs as 0 instead of skipping them. A gap in training
   should look like a gap.
 
@@ -67,39 +72,60 @@ dropping off.
 - "pandas resample frequency": the short codes for week, month and so on. Check
   which day the weekly one ends on and which date it uses as the label.
 
-**Check:** the week ending May 24 has 43.02 miles and 4,501 ft. The week ending
-June 7 shows 0. All the weeks add up to 762.75 miles and 63,750 ft.
+**Check:** the week of May 18 has 43.02 miles and 4,501 ft. The week of June 1
+shows 0. All the weeks add up to 762.75 miles and 63,750 ft.
 
 ---
 
-## Step 3: Beats per mile
+## Step 3: Fitness score
 
-**Goal:** see whether I'm getting more efficient. It's how many heartbeats a
-mile costs me, so **lower is better**.
+**Goal:** see whether I'm getting fitter, using flat and trail runs together.
+
+**The idea:** my heart rate on a run depends mostly on how fast I went and how
+much I climbed. So work out what heart rate is normal *for me* at that speed and
+climb, then see how the real one compares. It's like par in golf: par is how hard
+the course was, and the score is how I did against it.
+
+> Expected HR = base + a x (speed in mph) + b x (feet climbed per mile)
+>
+> Score = expected HR - actual HR
+
+**Higher is better.** +5 means my heart beat 5 bpm slower than it normally would
+for that run. 0 is my average fitness across all the runs in the data.
 
 **What it should do**
-- Give each run a value: Avg GAP x Avg HR.
-- Use Flat runs only. Rough trails make it look worse at the same fitness, and
-  treadmill runs have no GAP.
-- Combine runs into one number per month, where longer runs count more.
+- Give each run a speed in mph and a climb per mile.
+- Find base, a and b from my own runs, using scikit-learn. Never type them in, so
+  they update when I add runs.
+- Give each run a score.
+- Combine runs into one score per month, where longer runs count more.
 - Keep the number of runs in each month next to it.
+- Use Flat and Trail runs by default. Let whoever uses the calculation choose the
+  types, so the page can have a treadmill switch later.
 
 **Good to know**
-- A plain average would count a 2 mile run as much as a 10 mile one. It's the
-  same problem as simple vs. real average pace, with the same kind of fix.
-- Months with only 1 or 2 runs (Feb, Aug, Nov, Dec) aren't reliable. That's why
-  the run count matters.
-- Heat, poor sleep and hard workouts all raise it, so look at the trend instead
-  of any one run.
+- Finding the numbers is fitting a plane, like z = base + ax + by from Math 126.
+  It picks the plane that misses my real heart rates by the least overall.
+- The scores always average to 0, so about half the runs are on each side.
+- Adding runs shifts old scores a little, since "average me" changes. The shape
+  of the trend stays about the same, and that's what matters.
+- One run can be off by 6 bpm or so because of heat, tiredness or rough trail.
+  Trust the monthly trend, and ignore months with only 1 to 3 runs.
+- For the monthly number, a plain average would count a 2 mile run as much as a
+  10 mile one. It's the same problem as simple vs. real average pace.
 
 **Look up**
+- "scikit-learn LinearRegression example": `fit` finds the numbers, `predict`
+  gives the expected values. It wants a table of inputs and a column of answers.
+- `coef_` and `intercept_`: where it stores a, b and base after fitting.
 - `.dt.to_period`: turns a full date into just its month, so all of May's runs
   share one value you can group by.
 - "weighted average": the math idea, if the longer-runs-count-more part isn't
   clear.
 
-**Check:** 1,155 in May (14 runs), 1,210 in July (10 runs), 1,197 in October
-(6 runs).
+**Check:** 99 runs. Base is about 108.5, a is about 6.66, b is about 0.046. The
+scores average to 0. By month: +2.0 in April (21 runs), +2.3 in May (22 runs),
+-7.5 in September (7 runs), +1.5 in October (6 runs).
 
 ---
 
@@ -110,8 +136,8 @@ mile costs me, so **lower is better**.
 **What it should do**
 - Show a title and a one-line description.
 - Show weekly miles as a bar chart, since each week is a separate total.
-- Show beats per mile as a line chart, since it's a trend. Say on the page that
-  lower is better.
+- Show the monthly fitness score as a line chart, since it's a trend. Say on the
+  page that higher is better and 0 is my average.
 
 **Good to know**
 - `app.py` needs the results from `analyze.py`, so this is when the code in
@@ -164,8 +190,7 @@ mile costs me, so **lower is better**.
 - Weeks with no runs come out as missing here instead of 0. Decide how the
   chart should show them.
 
-**Check:** 10.04 miles for the week ending May 24, 18.05 for the week ending
-August 2.
+**Check:** 10.04 miles for the week of May 18, 18.05 for the week of July 27.
 
 ---
 
@@ -178,8 +203,8 @@ August 2.
 - `requirements.txt` lists the packages someone needs to install.
 - A few tests check that functions give the right answer, starting with
   `format_pace`.
-- The README says what the project is, shows a screenshot, explains beats per
-  mile in a sentence or two, and gives the steps to run it.
+- The README says what the project is, shows a screenshot, explains the
+  fitness score in a sentence or two, and gives the steps to run it.
 
 **Look up**
 - "python requirements.txt": what goes in it and how people install from it.
@@ -192,7 +217,7 @@ August 2.
 
 - [ ] 1. Load and clean
 - [ ] 2. Weekly miles and climbing
-- [ ] 3. Beats per mile
+- [ ] 3. Fitness score
 - [ ] 4. First version of the page
 - [ ] 5. Easy vs. hard miles, longest run each week
 - [ ] 6. Clean up and share
@@ -202,8 +227,26 @@ they'll change once new runs are added.
 
 ## Later (not v1)
 
+**Bigger projects**
+- Map of each run on satellite imagery, colored by slope, pace or heart rate,
+  then 3D terrain. Uses FIT files (Garmin's second-by-second recordings). Never
+  commit FIT files, since they show where I live. Look up `folium` and `pydeck`.
+- My own GAP from the same FIT files. Compare my heart rate on different slopes to
+  see how much each one slows *me* down, then use it to improve the fitness score.
+- Automatic updates from Garmin or Strava. Strava's API needs a paid
+  subscription, so compare options first.
+
+**Fitness numbers**
+- Do the step 3 math myself with NumPy instead of scikit-learn, and check that I
+  get the same three numbers. Look up "least squares normal equations" and
+  `np.linalg.solve`. Good practice for MATH 208.
+- My own VO2 max estimate, compared with Garmin's. Needs my real resting HR:
+  pulse for 60 seconds on waking, averaged over 3 mornings.
+
+**Dashboard features**
 - Upload button for a new Garmin export
-- My own VO2 max estimate next to Garmin's
+- Switch to include treadmill runs in the fitness score, off by default. Look up
+  `st.toggle`.
 - Filters for date range and run type
+- Weekly running time next to miles
 - Goals, streaks, PRs and mileage jump warnings
-- Automatic updates (Strava's API needs a paid subscription, so compare options)
